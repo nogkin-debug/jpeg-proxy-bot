@@ -1,0 +1,86 @@
+/**
+ * Серверная функция для проксирования заявок в Telegram.
+ * Подходит для размещения на Vercel (в папке /api) или Render.
+ */
+
+const https = require('https');
+
+export default async function handler(req, res) {
+    // 1. Настройка CORS, чтобы запросы могли приходить только с вашего сайта
+    res.setHeader('Access-Control-Allow-Credentials', true);
+    res.setHeader('Access-Control-Allow-Origin', '*'); // В продакшене лучше заменить на https://ваш-сайт.рф
+    res.setHeader('Access-Control-Allow-Methods', 'GET,OPTIONS,PATCH,DELETE,POST,PUT');
+    res.setHeader(
+        'Access-Control-Allow-Headers',
+        'X-CSRF-Token, X-Requested-With, Accept, Accept-Version, Content-Length, Content-MD5, Content-Type, Date, X-Api-Version'
+    );
+
+    if (req.method === 'OPTIONS') {
+        res.status(200).end();
+        return;
+    }
+
+    if (req.method !== 'POST') {
+        return res.status(405).json({ message: 'Method Not Allowed' });
+    }
+
+    // 2. Получение данных из формы
+    const { Name, Phone, service } = req.body;
+
+    // 3. Данные бота (БЕРУТСЯ ИЗ ПЕРЕМЕННЫХ ОКРУЖЕНИЯ ХОСТИНГА)
+    const BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN;
+    const CHAT_ID = process.env.TELEGRAM_CHAT_ID;
+
+    if (!BOT_TOKEN || !CHAT_ID) {
+        return res.status(500).json({ message: 'Server configuration error' });
+    }
+
+    // 4. Формирование текста сообщения
+    const text = `
+🚀 *Новая заявка с сайта ДЖИПЕГ.РФ*
+
+👤 *Имя:* ${Name || 'Не указано'}
+📞 *Телефон:* ${Phone || 'Не указано'}
+🛠 *Услуга:* ${service || 'Общий запрос'}
+
+---
+🌐 *Источник:* ${req.headers.referer || 'Прямой переход'}
+    `;
+
+    // 5. Отправка данных в Telegram API
+    const data = JSON.stringify({
+        chat_id: CHAT_ID,
+        text: text,
+        parse_mode: 'Markdown'
+    });
+
+    const options = {
+        hostname: 'api.telegram.org',
+        port: 443,
+        path: `/bot${BOT_TOKEN}/sendMessage`,
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json',
+            'Content-Length': data.length
+        }
+    };
+
+    const request = https.request(options, (response) => {
+        let responseData = '';
+        response.on('data', (chunk) => { responseData += chunk; });
+        response.on('end', () => {
+            if (response.statusCode === 200) {
+                res.status(200).json({ status: 'success' });
+            } else {
+                res.status(response.statusCode).json({ status: 'error', detail: responseData });
+            }
+        });
+    });
+
+    request.on('error', (error) => {
+        res.status(500).json({ status: 'error', message: error.message });
+    });
+
+    request.write(data);
+    request.end();
+}
