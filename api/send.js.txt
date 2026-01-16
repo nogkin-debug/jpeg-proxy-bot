@@ -1,59 +1,61 @@
 /**
- * Серверная функция для проксирования заявок в Telegram.
- * Подходит для размещения на Vercel (в папке /api) или Render.
+ * Финальная версия прокси-скрипта для Vercel.
+ * Обрабатывает CORS и запросы OPTIONS для предотвращения ошибки "Failed to fetch".
  */
 
 const https = require('https');
 
-export default async function handler(req, res) {
-    // 1. Настройка CORS, чтобы запросы могли приходить только с вашего сайта
+module.exports = async (req, res) => {
+    // 1. Устанавливаем заголовки CORS ПЕРВЫМИ (до любой логики)
     res.setHeader('Access-Control-Allow-Credentials', true);
-    res.setHeader('Access-Control-Allow-Origin', '*'); // В продакшене лучше заменить на https://ваш-сайт.рф
+    res.setHeader('Access-Control-Allow-Origin', '*'); 
     res.setHeader('Access-Control-Allow-Methods', 'GET,OPTIONS,PATCH,DELETE,POST,PUT');
     res.setHeader(
         'Access-Control-Allow-Headers',
-        'X-CSRF-Token, X-Requested-With, Accept, Accept-Version, Content-Length, Content-MD5, Content-Type, Date, X-Api-Version'
+        'X-CSRF-Token, X-Requested-With, Accept, Accept-Version, Content-Length, Content-MD5, Content-Type, Date, X-Api-Version, Content-Type'
     );
 
+    // 2. ОБЯЗАТЕЛЬНО: отвечаем на preflight-запрос OPTIONS
+    // Браузер всегда присылает его перед POST запросом. Если не вернуть 200, будет ошибка Fetch.
     if (req.method === 'OPTIONS') {
         res.status(200).end();
         return;
     }
 
+    // 3. Проверяем, что это POST запрос
     if (req.method !== 'POST') {
-        return res.status(405).json({ message: 'Method Not Allowed' });
+        return res.status(405).json({ message: 'Используйте метод POST для отправки формы' });
     }
 
-    // 2. Получение данных из формы
-    const { Name, Phone, service } = req.body;
-
-    // 3. Данные бота (БЕРУТСЯ ИЗ ПЕРЕМЕННЫХ ОКРУЖЕНИЯ ХОСТИНГА)
+    // 4. Данные бота из переменных окружения (настраиваются в панели Vercel)
     const BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN;
     const CHAT_ID = process.env.TELEGRAM_CHAT_ID;
 
     if (!BOT_TOKEN || !CHAT_ID) {
-        return res.status(500).json({ message: 'Server configuration error' });
+        return res.status(500).json({ status: 'error', message: 'На сервере не настроены ключи Telegram' });
     }
 
-    // 4. Формирование текста сообщения
-    const text = `
-🚀 *Новая заявка с сайта ДЖИПЕГ.РФ*
+    // 5. Получение данных из тела запроса
+    const { Name, Phone, service } = req.body;
 
+    // Формирование текста сообщения для Telegram
+    const text = `
+🚀 *НОВАЯ ЗАЯВКА*
+---
 👤 *Имя:* ${Name || 'Не указано'}
 📞 *Телефон:* ${Phone || 'Не указано'}
-🛠 *Услуга:* ${service || 'Общий запрос'}
-
+🛠 *Услуга:* ${service || 'Не выбрана'}
 ---
-🌐 *Источник:* ${req.headers.referer || 'Прямой переход'}
+🌐 *Источник:* ДЖИПЕГ.РФ
     `;
 
-    // 5. Отправка данных в Telegram API
     const data = JSON.stringify({
         chat_id: CHAT_ID,
         text: text,
         parse_mode: 'Markdown'
     });
 
+    // 6. Отправка в Telegram API
     const options = {
         hostname: 'api.telegram.org',
         port: 443,
@@ -83,4 +85,4 @@ export default async function handler(req, res) {
 
     request.write(data);
     request.end();
-}
+};
